@@ -1,0 +1,16 @@
+**
+!main.py
+!biomed_features.py
+!food_sources.py
+!requirements-docker.txt
+!test_release_contracts.py
+!xgb_pairwise.pkl
+!shap_explainer.pkl
+!feature_names.pkl
+!cyp_drug_substrates.pkl
+!cyp_food_inhibitors.pkl
+!food_to_compounds.pkl
+!food_compounds_cleaned.csv
+!whole_foods_curated.csv
+!curated_test_set.csv
+!held_out_drug_results.json

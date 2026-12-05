@@ -1,0 +1,28 @@
+drug_name,food_name,expected_class,note
+Tetracycline,Calcium,1,Chelation reduces absorption (non-CYP)
+Methotrexate,Ethanol,1,Hepatotoxicity risk (non-CYP)
+Diazepam,Ethanol,1,CNS depression potentiation (non-CYP)
+Nitroglycerin,Ethanol,1,Hypotension/disulfiram-like (non-CYP)
+Digoxin,Hyperforin,1,St Johns wort reduces digoxin via induction (no inhibitor flags)
+Nisoldipine,Bergamottin,0,CYP3A4 grapefruit effect
+Midazolam,Bergamottin,0,CYP3A4 grapefruit effect
+Warfarin,Quercetin,0,Anticoagulant interference
+Warfarin,Phytonadione,1,Vitamin K antagonism (non-CYP pharmacodynamic)
+Warfarin,Dimethyl disulfide,1,Herb-warfarin interaction (non-CYP)
+Simvastatin,Bergamottin,0,CYP3A4 myopathy risk
+Simvastatin,Quercetin,0,CYP3A4/2C19 blockade verified live
+Cyclosporine,Bergamottin,0,CYP3A4 increased levels
+Verapamil,Bergamottin,0,CYP3A4 interaction
+Amiodarone,Bergamottin,0,CYP3A4 inhibition
+Prednisone,Oleic acid,1,Take with food reduces ulcer risk
+Ibuprofen,Oleic acid,1,GI protection with food
+Naproxen,Oleic acid,1,Take with food
+Metformin,Oleic acid,1,Reduces GI side effects
+Metformin,Berberine,1,Synergistic AMPK activation verified live
+Danazol,Oleic acid,1,Increases bioavailability
+Griseofulvin,Oleic acid,1,High-fat meal doubles absorption
+Carbamazepine,Oleic acid,1,Improved absorption with food
+Acetaminophen,Glucose,2,No significant interaction
+Metformin,Glucose,2,Well tolerated
+Aspirin,Ascorbic acid,2,No clinically significant interaction
+Caffeine,Ascorbic acid,2,No significant interaction

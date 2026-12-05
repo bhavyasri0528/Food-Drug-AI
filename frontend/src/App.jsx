@@ -1,941 +1,825 @@
-
-import { useState, useEffect, useRef } from 'react'
+import { formatProbability } from './lib/probability';
+import ResearchHero from './components/layout/ResearchHero';
+import ResultEvidence from './components/workstation/ResultEvidence';
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  Activity, AlertTriangle, FlaskConical,
-  History, Plus, Pill, Leaf, Bell, User, Clock,
-  Sparkles, ShieldCheck, Info
-} from 'lucide-react'
+  FlaskConical, ArrowRight, Info, Apple, ExternalLink,
+  Sparkles, XCircle, ArrowLeftRight, Activity, Atom,
+  SlidersHorizontal,
+} from 'lucide-react';
+import Header from './components/layout/Header';
+import Footer from './components/layout/Footer';
+import PipelineSection from './components/layout/PipelineSection';
+import OntologyMarquee from './components/layout/OntologyMarquee';
+import FaqSection from './components/layout/FaqSection';
+import CompoundInput from './components/workstation/CompoundInput';
+import PresetBar from './components/workstation/PresetBar';
+import { WHOLE_FOOD_PRESETS } from './components/workstation/presets';
+import MoleculeViewer from './components/workstation/MoleculeViewer';
+import ShapAnalysis from './components/workstation/ShapAnalysis';
+import StructurePreview from './components/workstation/StructurePreview';
+import AlternativesPanel from './components/workstation/AlternativesPanel';
+import HistoryDrawer from './components/workstation/HistoryDrawer';
+import CypMatrix from './components/workstation/CypMatrix';
+import WholeFoodPanel from './components/workstation/WholeFoodPanel';
+import PathwayDiagram from './components/workstation/PathwayDiagram';
+import MolecularTelemetry from './components/workstation/MolecularTelemetry';
+import DosageSimulator from './components/workstation/DosageSimulator';
+import TextSizeControl from './components/workstation/TextSizeControl';
+import ResultActions from './components/workstation/ResultActions';
+import MechanismInsights from './components/workstation/MechanismInsights';
+import SessionStats from './components/workstation/SessionStats';
+import { Badge, Button, Card, Tabs } from './components/ui';
+import { API } from './lib/api';
 
-// Deployed FastAPI backend
-const API_BASE_URL = 'https://food-drug-ai-ze73.onrender.com'
+const CLASS_CONFIG = {
+  0: {
+    label: 'Negative',
+    glyph: '▲',
+    color: '#E5566B',
+    icon: XCircle,
+    tone: 'danger',
+    desc: 'The model selected its Negative interaction class. Review the enzyme panel for shared flags.',
+  },
+  1: {
+    label: 'Positive',
+    glyph: '◆',
+    color: '#10B981',
+    icon: Activity,
+    tone: 'safe',
+    desc: 'The model selected its Positive interaction class. This label alone cannot establish the mechanism or a benefit.',
+  },
+  2: {
+    label: 'Non-significant',
+    glyph: '●',
+    color: '#9AA3B2',
+    icon: Info,
+    tone: 'neutral',
+    desc: 'The model selected its Non-significant class. An interaction may still be missed.',
+  },
+};
 
-// No API keys should be stored in frontend code.
+// Deterministic notes, shaped per class, used when the AI layer is
+// unavailable so the report still states the effect and outcome.
+const NARRATIVE_FALLBACK = {
+  0: 'The model gave this pair a negative label. This result alone cannot tell whether someone will have side effects.',
+  1: 'The model gave this pair a positive label. A benefit would need to be confirmed in people.',
+  2: 'The model found no clear interaction. It could still miss an effect.',
+};
 
-function formatSuggestion(text) {
-  if (!text) return ''
-  return text.toLowerCase().split(' ').map(word =>
-    word ? word[0].toUpperCase() + word.slice(1) : word
-  ).join(' ')
-}
+const REPORT_TABS = [
+  { id: 'overview', label: 'Overview', icon: Activity },
+  { id: 'chemistry', label: 'Molecular analysis', icon: Atom },
+  { id: 'evidence', label: 'SHAP & probabilities', icon: FlaskConical },
+  { id: 'tools', label: 'Research tools', icon: SlidersHorizontal },
+];
 
-function HighlightMatch({ text, query }) {
-  if (!query) return <>{text}</>
-  const idx = text.toLowerCase().indexOf(query.toLowerCase())
-  if (idx === -1) return <>{text}</>
+const AI_EXPLANATION_TIMEOUT_MS = 15000;
 
-  return (
-    <>
-      {text.slice(0, idx)}
-      <span
-        style={{
-          color: '#22D3EE',
-          backgroundColor: 'rgba(34,211,238,0.1)',
-          borderColor: 'rgba(34,211,238,0.3)'
-        }}
-        className="font-bold px-1.5 py-0.5 rounded border"
-      >
-        {text.slice(idx, idx + query.length)}
-      </span>
-      {text.slice(idx + query.length)}
-    </>
-  )
-}
-
-const GlassIcon = ({ Icon, active }) => (
-  <div
-    style={{
-      backgroundColor: active ? 'rgba(34,211,238,0.15)' : 'rgba(255,255,255,0.05)',
-      borderColor: active ? 'rgba(34,211,238,0.5)' : 'rgba(255,255,255,0.1)',
-      boxShadow: active ? '0 0 15px rgba(34,211,238,0.2)' : 'none',
-      color: active ? '#22D3EE' : '#94A3B8'
-    }}
-    className="w-16 h-16 rounded-2xl flex items-center justify-center backdrop-blur-xl border-2 transition-all duration-300"
-  >
-    <Icon className="w-8 h-8" />
-  </div>
-)
-
-const ClassProbabilitiesCard = ({ probabilities }) => {
-  if (!probabilities) return null
-
-  const classConfig = {
-    "0": { label: "Class 0 (Low Risk)", color: "#10B981" },
-    "1": { label: "Class 1 (Moderate Risk)", color: "#F59E0B" },
-    "2": { label: "Class 2 (High Risk)", color: "#F43F5E" }
+function loadHistory() {
+  try {
+    const raw = localStorage.getItem('fda-history');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 25) : [];
+  } catch {
+    return [];
   }
-
-  return (
-    <div className="w-full bg-slate-900/60 backdrop-blur-xl border border-white/10 rounded-[2.5rem] p-12 shadow-2xl">
-      <h4 className="text-3xl font-bold text-slate-100 mb-8 uppercase tracking-wider flex items-center gap-4">
-        <Activity className="w-8 h-8 text-[#22D3EE]" />
-        Model Class Confidence Breakdown
-      </h4>
-
-      <div className="space-y-6">
-        {Object.entries(probabilities).map(([cls, prob]) => {
-          const config = classConfig[cls] || {
-            label: `Class ${cls}`,
-            color: "#22D3EE"
-          }
-
-          const percentage = (prob * 100).toFixed(1)
-
-          return (
-            <div key={cls}>
-              <div className="flex justify-between text-2xl font-mono mb-3 text-slate-300">
-                <span className="font-semibold">{config.label}</span>
-                <span style={{ color: config.color }} className="font-bold">
-                  {percentage}%
-                </span>
-              </div>
-
-              <div className="w-full bg-slate-950/80 h-5 rounded-full overflow-hidden border border-white/10 shadow-inner">
-                <div
-                  className="h-full rounded-full transition-all duration-1000 ease-out"
-                  style={{
-                    width: `${percentage}%`,
-                    backgroundColor: config.color,
-                    boxShadow: `0 0 15px ${config.color}80`
-                  }}
-                />
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
 }
 
-const ShapFeatureDisplay = ({ title, features }) => {
-  return (
-    <div className="bg-slate-900/40 backdrop-blur-2xl border border-white/10 rounded-[2.5rem] p-10 shadow-2xl flex-1">
-      <div className="flex justify-between items-center mb-4">
-        <h5 className="text-2xl font-bold text-slate-200 uppercase tracking-widest flex items-center justify-between w-full">
-          <span>
-            {title} <span style={{ color: '#22D3EE' }}>Top 5</span>
-          </span>
-        </h5>
-      </div>
+function probabilityList(probabilities) {
+  return [0, 1, 2].map((key) => {
+    const meta = CLASS_CONFIG[key];
+    const value = Number(probabilities?.[String(key)]) || 0;
+    return { key, ...meta, value, pct: value * 100 };
+  });
+}
 
-      <p className="text-lg text-slate-400 mb-8 border-b border-white/10 pb-4">
-        <span className="text-emerald-400 font-semibold">Positive SHAP (+)</span>
-        {' '}pushes prediction toward outcome;{' '}
-        <span className="text-rose-400 font-semibold">negative SHAP (-)</span>
-        {' '}pushes away.
+function VerdictSummary({ classMeta, ClassIcon, risk, probabilities, drug, food, compounds }) {
+  const entries = probabilityList(probabilities);
+  return <section aria-label="Verdict summary" className="prediction-center" style={{ '--verdict-color': classMeta.color }}>
+    <div className="prediction-heading">
+      <div><p className="hero-kicker">Pairwise model prediction</p><h2>{drug} <span>×</span> {food}</h2></div>
+      <span className="prediction-verdict"><ClassIcon size={18} />{classMeta.label}</span>
+    </div>
+    <div className="prediction-data">
+      <div className="prediction-risk"><p>Heuristic risk index</p><strong>{Number.isFinite(risk) ? risk.toFixed(1) : '—'}<small> / 100</small></strong><div className="risk-track"><span style={{ width: `${Number.isFinite(risk) ? Math.max(0, Math.min(100, risk)) : 0}%` }} /></div><span>Model-derived index, not a clinical risk probability.</span></div>
+      <div className="prediction-probabilities"><p>Model class probabilities</p>{entries.map(entry => <div key={entry.key} className="probability-row"><span>{entry.label}</span><div><i style={{ width: `${entry.pct}%`, backgroundColor: entry.color }} /></div><strong>{formatProbability(entry.value)}</strong></div>)}<small>Model scores do not measure clinical certainty.</small></div>
+      <div className="prediction-structures"><StructurePreview compound={compounds.drug} /><StructurePreview compound={compounds.food} /></div>
+    </div>
+    <p className="prediction-disclaimer">Research and education only. Not medical advice. Clinical effects require independent evidence.</p>
+  </section>;
+}
+
+function ProbabilityDetail({ probabilities }) {
+  const entries = probabilityList(probabilities);
+  return (
+    <Card className="p-5 sm:p-6">
+      <p className="font-mono text-xs uppercase tracking-wide text-accent">Class probabilities</p>
+      <h3 className="mt-1 text-lg font-semibold text-ink">Model distribution</h3>
+      <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+        These are model class scores, not the probability of a clinical outcome. Held-out evaluation measures performance on separate data.
       </p>
-
-      <div className="space-y-6">
-        {features && features.map((item, idx) => {
-          const isPositive = item.shap_value >= 0
-          const barColor = isPositive ? '#10B981' : '#F43F5E'
-          const width = Math.min(Math.abs(item.shap_value) * 100, 100)
-
-          return (
-            <div key={idx} className="mb-6">
-              <div className="flex justify-between text-2xl mb-3 text-slate-200 font-mono font-medium">
-                <span className="text-cyan-400 font-bold">{item.feature}</span>
-                <span style={{ color: barColor }} className="font-bold">
-                  {isPositive ? '+' : ''}{item.shap_value.toFixed(2)}
-                </span>
-              </div>
-
-              <div className="w-full bg-slate-900/80 h-4 rounded-full overflow-hidden border border-slate-700/50 shadow-inner">
-                <div
-                  className="h-full rounded-full transition-all duration-500"
-                  style={{
-                    width: `${width}%`,
-                    backgroundColor: barColor,
-                    boxShadow: `0 0 12px ${barColor}80`
-                  }}
-                />
-              </div>
+      <div className="mt-5 space-y-4">
+        {entries.map((entry) => (
+          <div key={entry.key}>
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-2 text-ink-muted">
+                <span aria-hidden="true" style={{ color: entry.color }}>{entry.glyph}</span>
+                {entry.label}
+              </span>
+              <span className="font-mono font-semibold" style={{ color: entry.color }}>{formatProbability(entry.value)}</span>
             </div>
-          )
-        })}
+            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white/5">
+              <div
+                className="h-full rounded-full transition-all duration-500"
+                style={{ width: `${entry.pct}%`, backgroundColor: entry.color }}
+              />
+            </div>
+          </div>
+        ))}
       </div>
-    </div>
-  )
+    </Card>
+  );
 }
 
-function App() {
-  const [hasStarted, setHasStarted] = useState(false)
-  const [activeTab, setActiveTab] = useState('molecular')
-  const [assayHistory, setAssayHistory] = useState([])
+function pageFromLocation() {
+  const page = window.location.pathname.replace(/\/$/, '');
+  if (page === '/check' || window.location.search.includes('drug=')) return 'analysis';
+  if (['/history', '/method', '/guide'].includes(page)) return page.slice(1);
+  return 'home';
+}
 
-  const [drugName, setDrugName] = useState('')
-  const [foodName, setFoodName] = useState('')
+export default function App() {
+  const initialParams = new URLSearchParams(window.location.search);
+  const initialMode = initialParams.get('mode');
+  const [tab, setActiveTab] = useState(pageFromLocation);
+  const reducedMotion = useReducedMotion();
+  const pageRef = useRef(null);
+  function setTab(next) {
+    if (next === tab) return;
+    window.history.pushState(null, '', next === 'home' ? '/' : next === 'analysis' ? '/check' : `/${next}`);
+    setActiveTab(next);
+  }
+  useEffect(() => {
+    const onPopState = () => setActiveTab(pageFromLocation());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+  const [drug, setDrug] = useState(() => initialParams.get('drug') || '');
+  const [food, setFood] = useState(() => initialParams.get('food') || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState(null);
+  const [history, setHistory] = useState(loadHistory);
+  const [health, setHealth] = useState('checking');
+  const [healthMeta, setHealthMeta] = useState(null);
+  const [ai, setAi] = useState({ status: 'idle' });
+  const [textSize, setTextSize] = useState(() => localStorage.getItem('fda-textsize') || 'medium');
+  const [mode, setMode] = useState(() => (
+    initialMode === 'whole' || initialMode === 'compound'
+      ? initialMode
+      : localStorage.getItem('fda-mode') || 'compound'
+  ));
+  const [whole, setWhole] = useState(null);
+  const [suggestWhole, setSuggestWhole] = useState(null);
+  const [reportTab, setReportTab] = useState('overview');
 
-  const [foodSuggestions, setFoodSuggestions] = useState([])
-  const [showFoodSuggestions, setShowFoodSuggestions] = useState(false)
+  const requestRef = useRef(null);
+  const runRef = useRef(0);
+  const busyRef = useRef(false);
+  const resultsRef = useRef(null);
+  const autoRanRef = useRef(false);
 
-  const [drugSuggestions, setDrugSuggestions] = useState([])
-  const [showDrugSuggestions, setShowDrugSuggestions] = useState(false)
+  // Medium-type scale: Compact / Medium / Comfortable
+  useEffect(() => {
+    document.documentElement.dataset.textsize = textSize;
+    localStorage.setItem('fda-textsize', textSize);
+  }, [textSize]);
 
-  const [loading, setLoading] = useState(false)
-  const [loadingStage, setLoadingStage] = useState('')
-  const [result, setResult] = useState(null)
-  const [error, setError] = useState(null)
+  // Analysis mode preference
+  useEffect(() => {
+    localStorage.setItem('fda-mode', mode);
+  }, [mode]);
 
-  const [aiSummary, setAiSummary] = useState('')
-  const [aiAdvice, setAiAdvice] = useState('')
-  const [loadingSummary, setLoadingSummary] = useState(false)
-
-  const foodAutocompleteRef = useRef(null)
-  const drugAutocompleteRef = useRef(null)
+  // Persist session audit trail
+  useEffect(() => {
+    try {
+      localStorage.setItem('fda-history', JSON.stringify(history.slice(0, 25)));
+    } catch { /* storage full — ignore */ }
+  }, [history]);
 
   useEffect(() => {
-    function handleClickOutside(event) {
-      if (
-        foodAutocompleteRef.current &&
-        !foodAutocompleteRef.current.contains(event.target)
-      ) {
-        setShowFoodSuggestions(false)
-      }
+    const controller = new AbortController();
+    fetch(`${API}/health`, { signal: controller.signal })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setHealth(data.status === 'ready' ? 'ready' : 'offline');
+          setHealthMeta({ modelVariant: data.model_variant || 'canonical', nFeatures: data.n_features || 28 });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHealth('offline');
+      });
 
-      if (
-        drugAutocompleteRef.current &&
-        !drugAutocompleteRef.current.contains(event.target)
-      ) {
-        setShowDrugSuggestions(false)
-      }
-    }
+    return () => {
+      controller.abort();
+      requestRef.current?.abort();
+      runRef.current += 1;
+    };
+  }, []);
 
-    document.addEventListener("mousedown", handleClickOutside)
-    return () => document.removeEventListener("mousedown", handleClickOutside)
-  }, [])
-
-  // Food autocomplete using deployed backend
+  // Deep-link support: ?drug=Warfarin&food=Phytonadione
   useEffect(() => {
-    if (foodName.length < 2) {
-      setFoodSuggestions([])
-      return
+    const params = new URLSearchParams(window.location.search);
+    const d = params.get('drug');
+    const f = params.get('food');
+    const m = params.get('mode');
+    if (d && f && !autoRanRef.current) {
+      const t = setTimeout(() => {
+        if (autoRanRef.current) return;
+        autoRanRef.current = true;
+        runAnalysis(null, d, f, m === 'whole' ? 'whole' : m === 'compound' ? 'compound' : mode);
+      }, 600);
+      return () => clearTimeout(t);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    const delay = setTimeout(async () => {
-      try {
-        const res = await fetch(
-          `${API_BASE_URL}/foods/search?q=${encodeURIComponent(foodName)}`
-        )
-
-        if (!res.ok) throw new Error('Food search failed')
-
-        const data = await res.json()
-        setFoodSuggestions(data.results || [])
-      } catch (err) {
-        console.error("Food autocomplete failed", err)
-      }
-    }, 300)
-
-    return () => clearTimeout(delay)
-  }, [foodName])
-
-  // Drug autocomplete using PubChem
+  // Scroll to results on new prediction
   useEffect(() => {
-    if (drugName.length < 2) {
-      setDrugSuggestions([])
-      return
+    if (result && !busy) {
+      const t = setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' }), 120);
+      return () => clearTimeout(t);
     }
+  }, [result, busy, reducedMotion]);
 
-    const delay = setTimeout(async () => {
-      try {
-        const res = await fetch(
-          `https://pubchem.ncbi.nlm.nih.gov/rest/autocomplete/compound/${encodeURIComponent(drugName)}/json?limit=8`
-        )
-
-        const data = await res.json()
-        setDrugSuggestions(data.dictionary_terms?.compound || [])
-      } catch (err) {
-        console.error("Drug autocomplete failed", err)
+  // Keyboard shortcuts: Ctrl/Cmd+Enter = run, Esc = reset
+  useEffect(() => {
+    function onKey(e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        runAnalysis();
+      } else if (e.key === 'Escape' && !e.defaultPrevented && !busyRef.current && (drug || food || result)) {
+        reset();
       }
-    }, 300)
-
-    return () => clearTimeout(delay)
-  }, [drugName])
-
-  const normalizeCompoundWithAi = async (rawDrug, rawFood) => {
-    return {
-      drug: rawDrug,
-      food: rawFood
     }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drug, food, result, mode]);
+
+  function reset() {
+    requestRef.current?.abort();
+    runRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    setDrug('');
+    setFood('');
+    setResult(null);
+    setWhole(null);
+    setSuggestWhole(null);
+    setAi({ status: 'idle' });
+    setError('');
+    setTab('analysis');
+    setReportTab('overview');
+    window.history.replaceState(null, '', window.location.pathname);
   }
 
-  // Local fallback explanation; not generated by Gemini
-  const fetchAiSummary = async (drug, food, riskClass) => {
-    setLoadingSummary(true)
-    setAiSummary('')
-    setAiAdvice('')
-
-    const riskNum = Number(riskClass)
-
-    const summaries = {
-      2: "The computational model identified a high-risk interaction pattern for this pairing.",
-      1: "The computational model identified a moderate interaction pattern for this pairing.",
-      0: "The computational model did not identify a high-risk interaction pattern for this pairing."
-    }
-
-    const advice = {
-      2: "Do not rely on this prediction to make medication decisions. Consult a qualified healthcare professional.",
-      1: "Discuss this combination with a qualified healthcare professional before making medication decisions.",
-      0: "A low-risk model prediction does not establish that this combination is clinically safe. Check with a qualified healthcare professional."
-    }
-
-    setAiSummary(
-      summaries[riskNum] || "The model completed its prediction."
-    )
-
-    setAiAdvice(
-      advice[riskNum] || "Consult a qualified healthcare professional for medication guidance."
-    )
-
-    setLoadingSummary(false)
+  function changeMode(nextMode) {
+    if (nextMode === mode) return;
+    requestRef.current?.abort();
+    runRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    setResult(null);
+    setWhole(null);
+    setAi({ status: 'idle' });
+    setError('');
+    setSuggestWhole(null);
+    setReportTab('overview');
+    setMode(nextMode);
   }
 
-  const runAssay = async () => {
-    if (!drugName || !foodName) {
-      setError("Please enter both compounds.")
-      return
+  function swapInputs() {
+    setDrug(food);
+    setFood(drug);
+  }
+
+  function handlePresetSelect(presetDrug, presetFood) {
+    setDrug(presetDrug);
+    setFood(presetFood);
+    setError('');
+  }
+
+  async function runAnalysis(e, drugOverride, foodOverride, modeOverride) {
+    if (e) e.preventDefault();
+    const activeMode = modeOverride ?? mode;
+    const drugName = (drugOverride ?? drug).trim();
+    const foodName = (foodOverride ?? food).trim();
+    if (busyRef.current || !drugName || !foodName) return;
+
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const runId = ++runRef.current;
+    const current = () => runRef.current === runId && !controller.signal.aborted;
+
+    // Whole-food mode: the panel below fetches /predict_whole_food itself.
+    // Returns before touching busy state — the compound pipeline (history,
+    // AI narrative, busy spinner) stays compound-only.
+    if (activeMode === 'whole') {
+      setWhole({ drug: drugName, food: foodName, id: runId });
+      setResult(null);
+      setError('');
+      setSuggestWhole(null);
+      setAi({ status: 'idle' });
+      setReportTab('overview');
+      return;
     }
 
-    setLoading(true)
-    setError(null)
-    setResult(null)
-    setAiSummary('')
-    setAiAdvice('')
-    setShowFoodSuggestions(false)
-    setShowDrugSuggestions(false)
+    setWhole(null);
+    busyRef.current = true;
+    setBusy(true);
+    setResult(null);
+    setError('');
+    setSuggestWhole(null);
+    setAi({ status: 'idle' });
+    setReportTab('overview');
+
+    // Keep shareable URL in sync
+    try {
+      const url = `${window.location.pathname}?drug=${encodeURIComponent(drugName)}&food=${encodeURIComponent(foodName)}`;
+      window.history.replaceState(null, '', url);
+    } catch { /* ignore */ }
 
     try {
-      setLoadingStage("Standardizing compound names...")
-      const normalized = await normalizeCompoundWithAi(drugName, foodName)
-
-      setLoadingStage("Resolving molecular structures on PubChem...")
-      await new Promise(r => setTimeout(r, 300))
-
-      setLoadingStage("Extracting RDKit molecular descriptors...")
-      await new Promise(r => setTimeout(r, 300))
-
-      setLoadingStage("Running XGBoost pairwise inference engine...")
-
-      // Prediction using deployed backend
-      const response = await fetch(`${API_BASE_URL}/predict_interaction`, {
+      const res = await fetch(`${API}/predict_interaction`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          drug_name: normalized.drug,
-          food_name: normalized.food
-        })
-      })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ drug_name: drugName, food_name: foodName }),
+        signal: controller.signal,
+      });
 
-      if (!response.ok) {
-        let errorMessage = 'Prediction failed'
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.detail || `Server error (${res.status})`);
+      }
 
+      const data = await res.json();
+      if (!current()) return;
+
+      setResult(data);
+      setHealth('ready');
+      setHistory((prev) => [{
+        id: runId,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        result: data,
+      }, ...prev].slice(0, 25));
+
+      setAi({ status: 'loading' });
+      const aiController = new AbortController();
+      let aiTimedOut = false;
+      const abortAI = () => aiController.abort();
+      controller.signal.addEventListener('abort', abortAI, { once: true });
+      const aiTimeout = setTimeout(() => {
+        aiTimedOut = true;
+        aiController.abort();
+      }, AI_EXPLANATION_TIMEOUT_MS);
+
+      void (async () => {
         try {
-          const errorData = await response.json()
-          errorMessage = errorData.detail || errorMessage
-        } catch {
-          errorMessage = `Server returned status ${response.status}`
+          const aiRes = await fetch(`${API}/ai/explain`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              predicted_class: data.interaction.combined_class,
+              probabilities: data.interaction.probabilities,
+              drug: data.drug?.query || drugName,
+              food: data.food?.query || foodName,
+              mode: 'compound',
+              shared_enzymes: data.cyp?.shared_enzymes || [],
+            }),
+            signal: aiController.signal,
+          });
+          if (!aiRes.ok) {
+            throw new Error(`AI explanation request failed (${aiRes.status})`);
+          }
+          const explanation = await aiRes.json();
+          if (current()) setAi({ status: 'ready', summary: explanation.summary });
+        } catch (aiErr) {
+          if (current()) {
+            setAi({
+              status: 'unavailable',
+              error: aiTimedOut ? 'AI explanation timed out' : aiErr.message,
+            });
+          }
+        } finally {
+          clearTimeout(aiTimeout);
+          controller.signal.removeEventListener('abort', abortAI);
         }
-
-        throw new Error(errorMessage)
-      }
-
-      const data = await response.json()
-
-      if (!data.drug || !data.food || !data.interaction) {
-        throw new Error('The backend returned an unexpected response.')
-      }
-
-      setResult(data)
-
-      setAssayHistory(prev => [{
-        id: Date.now(),
-        date: new Date().toLocaleTimeString(),
-        drug: data.drug.query,
-        food: data.food.query,
-        risk: data.interaction.combined_class
-      }, ...prev])
-
-      setLoadingStage("Preparing prediction explanation...")
-
-      await fetchAiSummary(
-        data.drug.query,
-        data.food.query,
-        data.interaction.combined_class
-      )
-
+      })();
     } catch (err) {
-      setError(err.message || "Something went wrong.")
+      if (current()) {
+        setError(err.message || 'Interaction prediction failed');
+        // Cross-mode guard: a food typed as a single chemical may be a
+        // whole food instead — offer one-click mode switch when it matches.
+        const msg = err.message || '';
+        if (activeMode === 'compound' && /pubchem/i.test(msg) && foodName) {
+          const checkId = runId;
+          fetch(`${API}/foods/whole/search?q=${encodeURIComponent(foodName)}`)
+            .then((r) => (r.ok ? r.json() : { results: [] }))
+            .then((d) => {
+              if (runRef.current === checkId && Array.isArray(d.results) && d.results.length > 0) {
+                setSuggestWhole({ query: foodName, matches: d.results.slice(0, 3) });
+              }
+            })
+            .catch(() => { /* autocomplete backend down — stay silent */ });
+        }
+      }
     } finally {
-      setLoading(false)
-      setLoadingStage('')
+      if (current()) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   }
 
-  const getDynamicScore = () =>
-    result?.interaction?.risk_score ||
-    (result?.interaction?.combined_class === 2
-      ? 82
-      : result?.interaction?.combined_class === 1
-        ? 45
-        : 12)
-
-  const getStrokeDashoffset = () =>
-    283 - (283 * (getDynamicScore() / 100))
-
-  if (!hasStarted) {
-    return (
-      <div
-        style={{ backgroundColor: '#05080D' }}
-        className="min-h-screen w-full flex flex-col items-center justify-center font-sans relative overflow-hidden m-0 p-0 absolute inset-0"
-      >
-        <div
-          className="absolute top-[-10%] left-[-5%] w-[60rem] h-[60rem] rounded-full blur-[140px] pointer-events-none"
-          style={{ backgroundColor: 'rgba(34,211,238,0.08)' }}
-        />
-
-        <div
-          className="absolute bottom-[-10%] right-[-5%] w-[60rem] h-[60rem] rounded-full blur-[140px] pointer-events-none"
-          style={{ backgroundColor: 'rgba(56,189,248,0.08)' }}
-        />
-
-        <div className="z-10 flex flex-col items-center text-center max-w-5xl px-8">
-          <div
-            style={{
-              backgroundColor: 'rgba(34,211,238,0.1)',
-              borderColor: 'rgba(34,211,238,0.3)',
-              boxShadow: '0 0 50px rgba(34,211,238,0.15)'
-            }}
-            className="w-40 h-40 border-2 rounded-[2.5rem] mb-12 flex items-center justify-center backdrop-blur-md"
-          >
-            <Activity style={{ color: '#22D3EE' }} className="w-20 h-20" />
-          </div>
-
-          <h1 className="text-7xl lg:text-8xl font-extrabold text-slate-100 tracking-tight mb-8">
-            Food_Drug<span style={{ color: '#22D3EE' }}>AI</span>
-          </h1>
-
-          <p className="text-3xl text-slate-400 mb-16 font-medium max-w-3xl">
-            Predictive analytics for biochemical interactions. <br />
-            Powered by <span style={{ color: '#22D3EE' }}>XGBoost</span>,
-            {' '}<span style={{ color: '#22D3EE' }}>RDKit</span>, and
-            {' '}<span style={{ color: '#A78BFA' }}>AI-assisted analysis</span>.
-          </p>
-
-          <button
-            onClick={() => setHasStarted(true)}
-            style={{
-              background: 'linear-gradient(to right, rgba(34,211,238,0.9), rgba(56,189,248,0.9))',
-              borderColor: 'rgba(34,211,238,0.6)',
-              color: '#05080D',
-              boxShadow: '0 0 30px rgba(34,211,238,0.4)'
-            }}
-            className="px-16 py-7 rounded-2xl text-3xl font-extrabold uppercase tracking-widest hover:shadow-[0_0_50px_rgba(34,211,238,0.7)] transition-all duration-300 flex items-center gap-6"
-          >
-            <span>Initialize System</span>
-            <FlaskConical className="w-10 h-10" />
-          </button>
-        </div>
-      </div>
-    )
+  function openHistoryItem(item) {
+    setDrug(item.result.drug?.query || '');
+    setFood(item.result.food?.query || '');
+    setResult(item.result);
+    setAi({ status: 'unavailable', error: 'Explanations not cached in local history' });
+    setReportTab('overview');
+    setTab('analysis');
   }
 
+  const interaction = result?.interaction;
+  const cls = interaction?.combined_class;
+  const classMeta = CLASS_CONFIG[cls] || CLASS_CONFIG[1];
+  const ClassIcon = classMeta.icon;
+  const risk = interaction?.risk_score;
+
   return (
-    <div
-      style={{ backgroundColor: '#05080D' }}
-      className="min-h-screen w-full text-slate-300 flex font-sans overflow-hidden m-0 p-0 absolute inset-0"
-    >
-      <div
-        className="absolute top-[-10%] left-[-5%] w-[60rem] h-[60rem] rounded-full blur-[140px] pointer-events-none"
-        style={{ backgroundColor: 'rgba(34,211,238,0.06)' }}
-      />
+    <div className="relative flex min-h-screen flex-col overflow-x-clip bg-bg font-sans text-ink">
+      {tab !== 'home' && <Header
+        tab={tab}
+        setTab={setTab}
+        onHome={() => setTab('home')}
+        historyCount={history.length}
+        health={health}
+        healthMeta={healthMeta}
+        textSize={textSize}
+        onTextSize={setTextSize}
+      />}
 
-      <div
-        className="absolute bottom-[-10%] right-[-5%] w-[60rem] h-[60rem] rounded-full blur-[140px] pointer-events-none"
-        style={{ backgroundColor: 'rgba(56,189,248,0.06)' }}
-      />
-
-      <aside className="w-[460px] border-r border-white/5 bg-white/[0.02] backdrop-blur-2xl flex flex-col justify-between hidden lg:flex z-30 shrink-0 h-full relative">
-        <div>
-          <div className="p-12 border-b border-white/5 flex flex-col items-center">
-            <div
-              style={{
-                backgroundColor: 'rgba(34,211,238,0.1)',
-                borderColor: 'rgba(34,211,238,0.3)',
-                boxShadow: '0 0 30px rgba(34,211,238,0.1)'
-              }}
-              className="w-32 h-32 border-2 rounded-[2rem] mb-8 flex items-center justify-center backdrop-blur-md"
-            >
-              <Activity style={{ color: '#22D3EE' }} className="w-16 h-16" />
-            </div>
-
-            <h2
-              style={{ color: '#22D3EE' }}
-              className="font-extrabold text-2xl tracking-[0.2em] uppercase text-center"
-            >
-              Predictor Engine
-            </h2>
+      <AnimatePresence mode="wait" initial={false} onExitComplete={() => window.scrollTo({ top: 0, behavior: 'instant' })}>
+      <motion.main
+        key={tab}
+        ref={pageRef}
+        tabIndex={-1}
+        className="relative z-10 flex-1 outline-none"
+        initial={{ opacity: 0, y: reducedMotion ? 0 : 22 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: reducedMotion ? 0 : -14 }}
+        transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.22, 1, 0.36, 1] }}
+        onAnimationComplete={() => pageRef.current?.focus({ preventScroll: true })}
+      >
+        {tab === 'home' && (
+          <div className="landing-page mx-auto w-full max-w-7xl px-4 sm:px-6 md:px-8">
+            <ResearchHero onExplore={() => setTab('analysis')} />
           </div>
+        )}
+        {tab === 'analysis' && (
+          <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 md:px-8 md:py-10">
+            <section id="workstation" className="workstation-heading">
+              <div><p className="hero-kicker">Analysis workspace</p><h2>{mode === 'whole' ? 'Medicine + whole food' : 'Medicine + food compound'}</h2></div>
+              <div className="flex flex-wrap items-center gap-2">
+                <SessionStats history={history} />
+                <TextSizeControl value={textSize} onChange={setTextSize} />
+              </div>
+            </section>
 
-          <nav className="p-10 space-y-6">
-            <button
-              onClick={() => {
-                setActiveTab('molecular')
-                setResult(null)
-                setDrugName('')
-                setFoodName('')
-                setAiSummary('')
-                setAiAdvice('')
-              }}
-              style={{
-                backgroundColor: 'rgba(34,211,238,0.1)',
-                borderColor: 'rgba(34,211,238,0.3)',
-                color: '#22D3EE'
-              }}
-              className="w-full flex items-center justify-center gap-5 px-8 py-6 mb-10 border-2 rounded-2xl text-2xl font-bold transition-all backdrop-blur-md"
-            >
-              <Plus className="w-8 h-8" /> New Analysis
-            </button>
+            <details className={`pairing-editor ${result || whole ? "has-result" : ""}`} open={!result && !whole}><summary>{drug || "Medicine"} × {food || "Food"}<span>Edit pairing</span></summary>
+            <section className="interaction-composer" aria-label="Set up an interaction analysis">
+              <div className="min-w-0">
+              <div className="composer-intro">
+                <div><p className="hero-kicker">Interaction setup</p><h2>Define the molecular pair</h2></div>
+                <p>Connect a medicine with food chemistry.<br />Explore the prediction and the evidence behind it.</p>
+              </div>
+              <div
+                className="composer-modes"
+                role="group"
+                aria-label="Analysis mode"
+              >
+                {[
+                  { id: 'compound', label: 'Food compound' },
+                  { id: 'whole', label: 'Whole food' },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => changeMode(m.id)}
+                    aria-pressed={mode === m.id}
+                    className={`composer-mode ${
+                      mode === m.id
+                        ? 'border-accent/40 bg-accent/15 text-ink'
+                        : 'border-transparent text-stone hover:bg-white/5 hover:text-ink'
+                    }`}
+                  >
+                    {mode === m.id && <motion.span className="composer-mode-highlight" layoutId="pairing-mode" transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.22, 1, 0.36, 1] }} aria-hidden="true" />}
+                    {m.label}
+                    <span className="mode-description">{m.id === 'compound' ? 'One defined molecule' : 'Compounds within a food'}</span>
+                  </button>
+                ))}
+              </div>
 
-            <button
-              onClick={() => setActiveTab('molecular')}
-              className={`w-full flex items-center gap-6 px-8 py-6 rounded-2xl text-2xl font-semibold transition-all ${activeTab === 'molecular' ? 'text-slate-100 bg-white/10 border-2 border-white/10' : 'text-slate-400 hover:text-slate-200 border-2 border-transparent'}`}
-            >
-              <GlassIcon Icon={FlaskConical} active={activeTab === 'molecular'} />
-              Molecular Pairings
-            </button>
+              <form onSubmit={runAnalysis} className="composer-form">
+                <div className="composer-fields">
+                  <div className="pairing-panel medicine-panel">
+                    <div className="pairing-caption"><span>01 / MEDICINE</span></div>
+                    <p className="pairing-title">Medicine</p>
+                  <CompoundInput kind="drug" value={drug} onChange={setDrug} disabled={busy} />
+                  </div>
 
-            <button
-              onClick={() => setActiveTab('history')}
-              className={`w-full flex items-center gap-6 px-8 py-6 rounded-2xl text-2xl font-semibold transition-all ${activeTab === 'history' ? 'text-slate-100 bg-white/10 border-2 border-white/10' : 'text-slate-400 hover:text-slate-200 border-2 border-transparent'}`}
-            >
-              <GlassIcon Icon={History} active={activeTab === 'history'} />
-              Assay History
-            </button>
-          </nav>
-        </div>
-      </aside>
+                  <button
+                    type="button"
+                    onClick={swapInputs}
+                    disabled={busy || (!drug && !food)}
+                    title="Swap drug and food"
+                    aria-label="Swap drug and food inputs"
+                    className="composer-swap"
+                  >
+                    <ArrowLeftRight size={16} />
+                  </button>
 
-      <main className="flex-1 flex flex-col relative z-20 h-screen overflow-hidden">
-        <header className="h-28 border-b border-white/5 px-12 flex items-center justify-between bg-white/[0.01] backdrop-blur-3xl z-20 shrink-0">
-          <h1 className="text-5xl font-bold text-slate-200">
-            Food_Drug<span style={{ color: '#22D3EE' }}>AI</span>
-          </h1>
+                  <div className="pairing-panel food-panel">
+                    <div className="pairing-caption"><span>02 / {mode === 'whole' ? 'WHOLE FOOD' : 'FOOD COMPOUND'}</span></div>
+                    <motion.p key={mode} className="pairing-title" initial={{ opacity: reducedMotion ? 1 : 0, y: reducedMotion ? 0 : 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reducedMotion ? 0 : 0.32 }}>{mode === 'whole' ? 'Whole-food matrix' : 'Dietary compound'}</motion.p>
+                  <CompoundInput
+                    label={mode === 'whole' ? 'Whole food' : 'Food compound'}
+                    kind="food"
+                    value={food}
+                    onChange={setFood}
+                    disabled={busy}
+                    suggestUrl={mode === 'whole' ? `${API}/foods/whole/search?q=` : undefined}
+                    sourceTag={mode === 'whole' ? 'Whole food' : undefined}
+                    placeholder={mode === 'whole' ? 'e.g. Grapefruit, Turmeric' : undefined}
+                    helper={mode === 'whole' ? 'Whole-food database: 900+ mapped foods' : undefined}
+                  />
+                  </div>
+                </div>
 
-          <div className="flex items-center gap-8">
-            <Bell className="w-10 h-10 text-slate-400 hover:text-[#22D3EE] cursor-pointer transition-colors" />
-            <div className="w-16 h-16 bg-white/10 rounded-full flex items-center justify-center border border-white/10">
-              <User className="w-8 h-8 text-slate-300" />
-            </div>
-          </div>
-        </header>
+                <div className="composer-actions">
+                  <span className="composer-hint"><span className={`pairing-status ${drug.trim() && food.trim() ? 'is-ready' : ''}`} />{drug.trim() && food.trim() ? 'Pair ready to analyse' : 'Add a medicine and a food to begin'}<small>Model predictions are for research, not clinical decisions.</small></span>
 
-        <div className="flex-1 overflow-y-auto px-16 py-14 w-full">
-          {activeTab === 'molecular' && (
-            <div className="w-full">
-              <div className="w-full max-w-[1400px] mx-auto">
-                <div className="mb-14 flex flex-col items-center text-center">
-                  <h2 className="text-6xl font-extrabold text-slate-100 mb-4">
-                    Active Analysis Engine
-                  </h2>
-                  <p className="text-slate-400 text-2xl font-medium">
-                    36-feature paired molecular descriptor resolution
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="lg"
+                    disabled={busy || !drug.trim() || !food.trim()}
+                    className="composer-submit"
+                  >
+                    <span>{busy ? 'Checking…' : 'Run analysis'}</span>
+                    {!busy && <ArrowRight size={18} />}
+                  </Button>
+                </div>
+              </form>
+              <div className="composer-evidence"><span><Atom size={16} /> Molecular structures</span><span><Activity size={16} /> Interaction prediction</span><span><SlidersHorizontal size={16} /> Evidence & explanations</span></div>
+              </div>
+
+              <PresetBar
+                onSelect={handlePresetSelect}
+                disabled={busy}
+                presets={mode === 'whole' ? WHOLE_FOOD_PRESETS : undefined}
+                title={mode === 'whole' ? 'Whole-food examples' : undefined}
+              />
+            </section></details>
+
+            {mode === 'whole' && whole && (
+              <section id="whole-food-results" className="mt-6 scroll-mt-28 animate-fade-in md:scroll-mt-20">
+                <WholeFoodPanel key={whole.id} drug={whole.drug} food={whole.food} />
+              </section>
+            )}
+
+            {error && (
+              <Card tone="danger" className="mt-4 flex items-start gap-3 p-4">
+                <Info size={17} className="mt-0.5 flex-shrink-0 text-danger" />
+                <p className="text-sm text-danger">{error}</p>
+              </Card>
+            )}
+
+            {suggestWhole && (
+              <Card tone="safe" className="mt-4 flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
+                <div className="flex flex-1 items-start gap-3">
+                  <Apple size={17} className="mt-0.5 flex-shrink-0 text-safe" />
+                  <p className="text-sm text-ink-muted">
+                    “{suggestWhole.query}” looks like a whole food ({suggestWhole.matches.join(', ')}),
+                    not a single chemical.
                   </p>
                 </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => changeMode('whole')}
+                >
+                  Switch to whole food
+                </Button>
+              </Card>
+            )}
 
-                <div className="bg-slate-900/40 backdrop-blur-2xl border border-white/10 rounded-[2.5rem] p-12 mb-14 shadow-2xl relative z-40 w-full">
-                  <form
-                    autoComplete="off"
-                    onSubmit={(e) => e.preventDefault()}
-                    className="flex flex-col xl:flex-row w-full gap-10 items-end"
-                  >
-                    <div className="relative z-50 flex-1 w-full" ref={drugAutocompleteRef}>
-                      <label
-                        style={{ color: '#22D3EE' }}
-                        className="block text-xl font-bold mb-4 uppercase tracking-[0.15em]"
-                      >
-                        Drug Name
-                      </label>
-
-                      <div className="relative group">
-                        <div className="absolute inset-y-0 left-0 pl-6 flex items-center pointer-events-none">
-                          <Pill style={{ color: '#22D3EE' }} className="w-8 h-8" />
-                        </div>
-
-                        <input
-                          type="search"
-                          autoComplete="off"
-                          spellCheck="false"
-                          value={drugName}
-                          onChange={(e) => {
-                            setDrugName(e.target.value)
-                            setShowDrugSuggestions(true)
-                          }}
-                          onFocus={() => setShowDrugSuggestions(true)}
-                          className="w-full bg-black/20 border-2 border-white/10 rounded-2xl py-6 pl-20 pr-6 text-3xl font-semibold text-slate-200 focus:outline-none focus:border-[#22D3EE] transition-all shadow-inner placeholder:text-slate-600"
-                          placeholder="e.g. Acetaminophen"
-                        />
-                      </div>
-
-                      {showDrugSuggestions && drugSuggestions.length > 0 && (
-                        <ul className="absolute z-[100] w-full mt-4 bg-slate-900/95 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl max-h-96 overflow-y-auto divide-y divide-white/5">
-                          {drugSuggestions.map((item, idx) => (
-                            <li
-                              key={idx}
-                              onClick={() => {
-                                setDrugName(item)
-                                setShowDrugSuggestions(false)
-                              }}
-                              className="px-8 py-6 hover:bg-white/10 cursor-pointer text-2xl font-medium text-slate-200"
-                            >
-                              <HighlightMatch text={formatSuggestion(item)} query={drugName} />
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-
-                    <div className="relative z-50 flex-1 w-full" ref={foodAutocompleteRef}>
-                      <label
-                        style={{ color: '#22D3EE' }}
-                        className="block text-xl font-bold mb-4 uppercase tracking-[0.15em]"
-                      >
-                        Food Compound
-                      </label>
-
-                      <div className="relative group">
-                        <div className="absolute inset-y-0 left-0 pl-6 flex items-center pointer-events-none">
-                          <Leaf style={{ color: '#22D3EE' }} className="w-8 h-8" />
-                        </div>
-
-                        <input
-                          type="search"
-                          autoComplete="off"
-                          spellCheck="false"
-                          value={foodName}
-                          onChange={(e) => {
-                            setFoodName(e.target.value)
-                            setShowFoodSuggestions(true)
-                          }}
-                          onFocus={() => setShowFoodSuggestions(true)}
-                          className="w-full bg-black/20 border-2 border-white/10 rounded-2xl py-6 pl-20 pr-6 text-3xl font-semibold text-slate-200 focus:outline-none focus:border-[#22D3EE] transition-all shadow-inner placeholder:text-slate-600"
-                          placeholder="e.g. Ascorbic Acid"
-                        />
-                      </div>
-
-                      {showFoodSuggestions && foodSuggestions.length > 0 && (
-                        <ul className="absolute z-[100] w-full mt-4 bg-slate-900/95 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl max-h-96 overflow-y-auto divide-y divide-white/5">
-                          {foodSuggestions.map((item, idx) => (
-                            <li
-                              key={idx}
-                              onClick={() => {
-                                setFoodName(item)
-                                setShowFoodSuggestions(false)
-                              }}
-                              className="px-8 py-6 hover:bg-white/10 cursor-pointer text-2xl font-medium text-slate-200"
-                            >
-                              <HighlightMatch text={formatSuggestion(item)} query={foodName} />
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-
-                    <button
-                      onClick={runAssay}
-                      disabled={loading}
-                      style={{
-                        background: 'linear-gradient(to right, #22D3EE, #38BDF8)',
-                        color: '#05080D',
-                        borderColor: 'rgba(34,211,238,0.5)'
-                      }}
-                      className="shrink-0 h-[92px] px-10 border-2 rounded-2xl text-2xl font-extrabold uppercase tracking-wider hover:opacity-90 transition-all disabled:opacity-90 flex items-center justify-center min-w-[280px]"
-                    >
-                      {loading ? (
-                        <div className="flex items-center gap-3">
-                          <Activity className="w-7 h-7 animate-spin shrink-0" />
-                          <span className="text-lg font-bold tracking-normal capitalize truncate max-w-[220px]">
-                            {loadingStage}
-                          </span>
-                        </div>
-                      ) : 'Run Assay'}
-                    </button>
-                  </form>
-                </div>
-              </div>
-
-              <div className="w-full">
-                {error && (
-                  <div
-                    style={{
-                      backgroundColor: 'rgba(244,63,94,0.1)',
-                      borderColor: 'rgba(244,63,94,0.4)',
-                      color: '#F43F5E'
-                    }}
-                    className="w-full max-w-[1400px] mx-auto border-2 p-8 rounded-2xl mb-12 flex items-center gap-6 text-2xl font-semibold"
-                  >
-                    <AlertTriangle className="w-10 h-10 shrink-0" />
-                    <span>{error}</span>
-                  </div>
-                )}
-
-                {result && (
-                  <div className="w-full space-y-12">
-                    <div className="w-full bg-slate-900/40 backdrop-blur-2xl border border-white/10 rounded-[3rem] p-16 flex flex-col items-center justify-center relative overflow-hidden shadow-2xl">
-                      <h3 className="text-5xl font-bold text-slate-100 z-10 flex items-center gap-6 mb-14 text-center">
-                        {result.drug.query}
-                        <span className="text-slate-600">×</span>
-                        {result.food.query}
-                      </h3>
-
-                      <div className="relative w-80 h-80 flex items-center justify-center mb-12 z-10">
-                        <svg className="w-full h-full transform -rotate-90 absolute" viewBox="0 0 100 100">
-                          <circle cx="50" cy="50" r="45" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="6" />
-                          <circle
-                            cx="50"
-                            cy="50"
-                            r="45"
-                            fill="none"
-                            stroke={
-                              result.interaction.combined_class === 2
-                                ? '#F43F5E'
-                                : result.interaction.combined_class === 1
-                                  ? '#F59E0B'
-                                  : '#10B981'
-                            }
-                            strokeWidth="6"
-                            strokeDasharray="283"
-                            strokeDashoffset={getStrokeDashoffset()}
-                            strokeLinecap="round"
-                            className="transition-all duration-1500 ease-out"
-                          />
-                        </svg>
-
-                        <div className="text-center">
-                          <div className="text-8xl font-black text-slate-100 tracking-tighter">
-                            {getDynamicScore()}%
-                          </div>
-                          <div className="text-2xl font-bold uppercase tracking-widest text-slate-400 mt-4">
-                            Interaction Risk Index
-                          </div>
-                        </div>
-                      </div>
-
-                      <div
-                        style={{
-                          backgroundColor: result.interaction.combined_class === 2
-                            ? 'rgba(244,63,94,0.1)'
-                            : result.interaction.combined_class === 1
-                              ? 'rgba(245,158,11,0.1)'
-                              : 'rgba(16,185,129,0.1)',
-                          borderColor: result.interaction.combined_class === 2
-                            ? 'rgba(244,63,94,0.4)'
-                            : result.interaction.combined_class === 1
-                              ? 'rgba(245,158,11,0.4)'
-                              : 'rgba(16,185,129,0.4)',
-                          color: result.interaction.combined_class === 2
-                            ? '#F43F5E'
-                            : result.interaction.combined_class === 1
-                              ? '#F59E0B'
-                              : '#10B981'
-                        }}
-                        className="z-10 px-12 py-5 rounded-2xl border-2 backdrop-blur-md text-2xl font-bold tracking-[0.15em] uppercase"
-                      >
-                        {result.interaction.combined_class === 2
-                          ? 'High Risk - Interaction Detected'
-                          : result.interaction.combined_class === 1
-                            ? 'Moderate Risk - Monitor Closely'
-                            : 'Low Risk - Model Prediction'}
-                      </div>
-                    </div>
-
-                    <ClassProbabilitiesCard
-                      probabilities={result.interaction.probabilities}
-                    />
-
-                    <div className="w-full grid grid-cols-1 xl:grid-cols-2 gap-12">
-                      <div
-                        style={{
-                          backgroundColor: 'rgba(167,139,250,0.05)',
-                          borderColor: 'rgba(167,139,250,0.2)'
-                        }}
-                        className="backdrop-blur-2xl border rounded-[2.5rem] p-12 relative overflow-hidden shadow-2xl"
-                      >
-                        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-[#A78BFA] to-transparent" />
-
-                        <div className="flex items-center gap-4 mb-6">
-                          <Sparkles style={{ color: '#A78BFA' }} className="w-8 h-8" />
-                          <h4 className="text-4xl font-bold text-slate-100">
-                            Model-Generated Explanation
-                          </h4>
-                        </div>
-
-                        {loadingSummary ? (
-                          <div className="space-y-4 animate-pulse pt-4">
-                            <div className="h-4 bg-white/10 rounded w-full" />
-                            <div className="h-4 bg-white/10 rounded w-5/6" />
-                          </div>
-                        ) : (
-                          <p className="text-3xl text-slate-300 leading-relaxed font-medium">
-                            {aiSummary}
-                          </p>
-                        )}
-                      </div>
-
-                      <div
-                        style={{
-                          backgroundColor: 'rgba(56,189,248,0.05)',
-                          borderColor: 'rgba(56,189,248,0.2)'
-                        }}
-                        className="backdrop-blur-2xl border rounded-[2.5rem] p-12 relative overflow-hidden shadow-2xl"
-                      >
-                        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-[#38BDF8] to-transparent" />
-
-                        <div className="flex items-center gap-4 mb-6">
-                          <ShieldCheck style={{ color: '#38BDF8' }} className="w-8 h-8" />
-                          <h4 className="text-4xl font-bold text-slate-100">
-                            Safety Recommendation
-                          </h4>
-                        </div>
-
-                        {loadingSummary ? (
-                          <div className="space-y-4 animate-pulse pt-4">
-                            <div className="h-4 bg-white/10 rounded w-full" />
-                            <div className="h-4 bg-white/10 rounded w-4/6" />
-                          </div>
-                        ) : (
-                          <p className="text-3xl text-slate-300 leading-relaxed font-medium">
-                            {aiAdvice}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="bg-amber-500/10 border border-amber-500/30 rounded-[2.5rem] p-10 flex items-center gap-8 shadow-xl">
-                      <div className="p-4 bg-amber-500/20 rounded-2xl border border-amber-500/40 shrink-0">
-                        <Info className="w-10 h-10 text-amber-400" />
-                      </div>
-
-                      <div>
-                        <h4 className="text-2xl font-bold text-amber-300 uppercase tracking-wider mb-2">
-                          Research / Educational Disclaimer
-                        </h4>
-                        <p className="text-xl text-slate-300 leading-relaxed font-medium">
-                          Predictions are generated using computational models and should not replace advice from a qualified healthcare professional or verified clinical interaction database.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="w-full bg-slate-900/40 backdrop-blur-2xl border border-white/10 rounded-[2.5rem] p-12 shadow-2xl">
-                      <div className="flex items-center gap-6 mb-12">
-                        <GlassIcon Icon={Activity} active={true} />
-                        <h4 className="text-4xl font-bold text-slate-100">
-                          SHAP Top Drivers Analysis
-                        </h4>
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-16">
-                        <ShapFeatureDisplay
-                          title="Drug Features"
-                          features={result.drug.top_features}
-                        />
-                        <ShapFeatureDisplay
-                          title="Food Features"
-                          features={result.food.top_features}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'history' && (
-            <div className="w-full">
-              <div className="mb-14 flex items-center gap-6">
-                <div className="w-20 h-20 bg-white/5 backdrop-blur-xl rounded-2xl flex items-center justify-center border border-white/10">
-                  <History style={{ color: '#22D3EE' }} className="w-10 h-10" />
-                </div>
-
-                <div>
-                  <h2 className="text-5xl font-extrabold text-slate-100">
-                    Assay History
-                  </h2>
-                  <p className="text-slate-400 text-2xl mt-3">
-                    Review previous predictive pairings
-                  </p>
-                </div>
-              </div>
-
-              <div className="w-full bg-slate-900/40 backdrop-blur-2xl border border-white/10 rounded-[2.5rem] p-6 shadow-2xl">
-                {assayHistory.length === 0 ? (
-                  <div className="p-32 text-center">
-                    <Clock className="w-24 h-24 text-slate-600 mx-auto mb-8" />
-                    <h3 className="text-4xl font-bold text-slate-300">
-                      No History Found
-                    </h3>
-                    <p className="text-slate-500 mt-4 text-2xl">
-                      Run a molecular pairing to see it logged here.
+            {busy && (
+              <Card tone="accent" className="mt-6 p-6 animate-fade-in">
+                <div className="flex items-center gap-3">
+                  <FlaskConical size={20} className="flex-shrink-0 text-accent" />
+                  <div>
+                    <h3 className="text-base font-semibold text-ink">Checking your mix…</h3>
+                    <p className="mt-1 text-sm text-ink-muted">
+                      Looking up both chemicals, comparing their chemistry, checking liver enzymes,
+                      and querying the model.
                     </p>
                   </div>
-                ) : (
-                  <div className="divide-y divide-white/5">
-                    {assayHistory.map((run) => (
-                      <div
-                        key={run.id}
-                        className="p-10 flex items-center justify-between hover:bg-white/5 transition-colors"
-                      >
-                        <div className="flex flex-col">
-                          <span className="text-xl text-slate-500 font-mono mb-3">
-                            {run.date}
-                          </span>
-                          <span className="text-3xl font-bold text-slate-200">
-                            {run.drug}
-                            <span className="text-slate-600 mx-5">×</span>
-                            {run.food}
-                          </span>
-                        </div>
+                </div>
+                <div className="loader-track mt-4 h-1.5 rounded-full bg-bg-elevated">
+                  <div className="loader-bar h-full w-2/5 rounded-full bg-accent" />
+                </div>
+              </Card>
+            )}
 
-                        <div
-                          style={{
-                            backgroundColor: run.risk === 2
-                              ? 'rgba(244,63,94,0.1)'
-                              : run.risk === 1
-                                ? 'rgba(245,158,11,0.1)'
-                                : 'rgba(16,185,129,0.1)',
-                            borderColor: run.risk === 2
-                              ? 'rgba(244,63,94,0.3)'
-                              : run.risk === 1
-                                ? 'rgba(245,158,11,0.3)'
-                                : 'rgba(16,185,129,0.3)',
-                            color: run.risk === 2
-                              ? '#F43F5E'
-                              : run.risk === 1
-                                ? '#F59E0B'
-                                : '#10B981'
-                          }}
-                          className="px-8 py-3 rounded-xl border-2 backdrop-blur-sm text-2xl font-bold tracking-widest uppercase"
-                        >
-                          {run.risk === 2
-                            ? 'High Risk'
-                            : run.risk === 1
-                              ? 'Mod Risk'
-                              : 'Low Risk'}
-                        </div>
-                      </div>
+            {result && !busy && (
+              <section ref={resultsRef} className="results-workspace mt-5 scroll-mt-36 md:scroll-mt-24">
+                <VerdictSummary
+                  compounds={result}
+                  classMeta={classMeta}
+                  ClassIcon={ClassIcon}
+                  risk={risk}
+                  probabilities={interaction.probabilities}
+                  drug={result.drug?.query || drug}
+                  food={result.food?.query || food}
+                />
+
+                <ResultEvidence result={result} />
+                <div className="mt-3">
+                  <ResultActions
+                    drug={result.drug?.query || drug}
+                    food={result.food?.query || food}
+                    result={result}
+                    onSwap={swapInputs}
+                    onReset={reset}
+                  />
+                </div>
+
+                {Array.isArray(result.food?.found_in) && result.food.found_in.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-bg-border bg-bg-surface px-3 py-2.5">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wide text-stone">
+                      <Apple size={13} className="text-safe" />
+                      Found in
+                    </span>
+                    {result.food.found_in.map((f) => (
+                      <Badge key={f} tone="safe">{f}</Badge>
                     ))}
+                    {result.food.foodb_url && (
+                      <a
+                        href={result.food.foodb_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-accent-light hover:underline"
+                      >
+                        FooDB sources <ExternalLink size={11} />
+                      </a>
+                    )}
                   </div>
                 )}
-              </div>
-            </div>
-          )}
-        </div>
-      </main>
-    </div>
-  )
-}
 
-export default App
+                <div className="mt-4">
+                  <Tabs
+                    tabs={REPORT_TABS}
+                    value={reportTab}
+                    onChange={setReportTab}
+                    ariaLabel="Result report sections"
+                  />
+                </div>
+
+                <div className="mt-4">
+                  {reportTab === 'overview' && (
+                    <div className="space-y-4 animate-fade-in">
+                      <div className="interpretation-layout">
+                        <Card tone="accent" className="interpretation-panel p-5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="flex items-center gap-2 font-mono text-xs uppercase tracking-wide text-accent">
+                              <Sparkles size={14} />
+                              Interpretation
+                            </span>
+                            <Badge tone={ai.status === 'ready' ? 'accent' : 'neutral'}>
+                              {ai.status === 'ready' ? 'Gemini' : ai.status === 'loading' ? 'Generating' : 'Built-in summary'}
+                            </Badge>
+                          </div>
+                          <h3 className="mt-3 text-lg font-semibold text-ink">
+                            What the result means
+                          </h3>
+                          <p className="mt-3 text-sm leading-relaxed text-ink-muted">{NARRATIVE_FALLBACK[cls] ?? NARRATIVE_FALLBACK[2]}</p>
+                          {ai.status === 'ready' && ai.summary && <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: reducedMotion ? 0 : 0.2 }} className="ai-explanation mt-3 text-sm leading-relaxed text-ink-muted">{ai.summary}</motion.p>}
+                          {ai.status === 'loading' && <div className="explanation-progress" role="status"><span className="explanation-skeleton" /><span>Generating a plain-English explanation…</span></div>}
+                          <p className="mt-4 border-t border-bg-border pt-3 text-sm text-stone">
+                            Ask a pharmacist before changing how you take a medicine.
+                          </p>
+                        </Card>
+
+                      </div>
+                      <div className="evidence-shortcuts" aria-label="Explore prediction evidence">
+                        <button type="button" onClick={() => setReportTab('evidence')}><span>01 / FEATURE ATTRIBUTION</span><strong>Inspect SHAP contributions →</strong></button>
+                        <a href="#cyp-evidence"><span>02 / ENZYME EVIDENCE</span><strong>Review CYP450 flags ↓</strong></a>
+                        <button type="button" onClick={() => setReportTab('chemistry')}><span>03 / MOLECULAR ANALYSIS</span><strong>Explore structures →</strong></button>
+                      </div>
+
+                      <MechanismInsights result={result} />
+
+                      <div id="cyp-evidence" className="grid scroll-mt-36 gap-4 lg:grid-cols-12">
+                        <div className="min-w-0 lg:col-span-7">
+                          <CypMatrix drugName={result.drug?.query} foodName={result.food?.query} cyp={result.cyp} />
+                        </div>
+                        <div className="min-w-0 lg:col-span-5">
+                          <PathwayDiagram drugName={result.drug?.query} foodName={result.food?.query} cyp={result.cyp} />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {reportTab === 'chemistry' && (
+                    <div className="space-y-4 animate-fade-in">
+                      <div className="grid gap-4 md:grid-cols-2">
+                        <MoleculeViewer compound={result.drug} title="Pharmaceutical ligand" kind="drug" />
+                        <MoleculeViewer compound={result.food} title="Dietary compound" kind="food" />
+                      </div>
+                      <MolecularTelemetry
+                        drugName={result.drug?.query}
+                        foodName={result.food?.query}
+                        similarity={result.similarity}
+                      />
+                    </div>
+                  )}
+
+                  {reportTab === 'evidence' && (
+                    <div className="grid gap-4 animate-fade-in lg:grid-cols-12">
+                      <div className="min-w-0 lg:col-span-5">
+                        <ProbabilityDetail probabilities={interaction.probabilities} />
+                      </div>
+                      <div className="min-w-0 lg:col-span-7">
+                        <ShapAnalysis
+                          compound={result.drug}
+                          explainedClass={cls}
+                          labels={interaction.class_labels}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {reportTab === 'tools' && (
+                    <div className="space-y-4 animate-fade-in">
+                      <DosageSimulator
+                        baseScore={interaction.risk_score}
+                        drugName={result.drug?.query}
+                        foodName={result.food?.query}
+                        basisNote="Base = model heuristic index (0–100) for this pair. Illustrative scaling, not a pharmacokinetic model."
+                      />
+                      <AlternativesPanel key={result.drug?.query} drug={result.drug?.query} />
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+
+        {tab === 'history' && (
+          <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 md:px-8 md:py-10">
+            <HistoryDrawer
+              history={history}
+              onSelect={openHistoryItem}
+              onClear={() => setHistory([])}
+              onNewAnalysis={reset}
+            />
+          </div>
+        )}
+
+        {tab === 'method' && (
+          <div>
+            <PipelineSection />
+            <OntologyMarquee />
+          </div>
+        )}
+
+        {tab === 'guide' && (
+          <div className="py-10">
+            <FaqSection />
+          </div>
+        )}
+      </motion.main>
+      </AnimatePresence>
+
+      <Footer />
+    </div>
+  );
+}

@@ -1,0 +1,28 @@
+=== Food-DrugAI — Final Model Card ===
+
+LIVE DEPLOYED MODEL
+  Model: XGBoost 3-class classifier with CYP450 features
+  Dataset: ArcDFI (PLOS Comp Biol 2025) — 217k training rows
+  Features: 18 MOE pairwise + 10 CYP flags (28 total)
+  Test accuracy: 97.13%
+  Per-class F1:
+    Negative (0):          1.0000
+    Positive (1):          0.9703
+    Non-significant (2):   0.9716
+  Confusion matrix (test):
+                 Pred 0  Pred 1  Pred 2
+    True Negative   114      0       0
+    True Positive     0   5692     308
+    True Non-sig      0     40    5960
+
+BASE PAPER BENCHMARK (reproduced)
+  Model: XGBoost 3-class (paper's own feature set)
+  Test set: 283,413 drug-food pairs
+  Accuracy: 96.79%
+  Published: 96.77% (Kha et al., Sensors 2023)
+  Status: Matched/verified
+
+APPLICATION
+  Backend:  FastAPI (PubChem, FooDB, PyBioMed, XGBoost, SHAP, Gemini)
+  Frontend: React + Vite + 3Dmol.js
+  Endpoints: /predict_interaction, /alternatives, /structure, /ai/explain, /health
