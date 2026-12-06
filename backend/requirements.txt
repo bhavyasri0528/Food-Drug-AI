@@ -3,6 +3,7 @@ uvicorn[standard]
 pydantic
 pubchempy
 rdkit
+xgboost
 shap
 scikit-learn
 pandas
