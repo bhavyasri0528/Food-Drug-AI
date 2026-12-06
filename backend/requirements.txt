@@ -3,7 +3,6 @@ uvicorn[standard]
 pydantic
 pubchempy
 rdkit
-xgboost
 shap
 scikit-learn
 pandas
@@ -12,3 +11,4 @@ joblib
 httpx
 python-dotenv
 PyBioMed==1.0
+numba
